@@ -1,0 +1,66 @@
+[package]
+name = "tintforge"
+version = "1.0.0"
+edition = "2021"
+description = "TintForge - customize how Windows looks, with a preview of every option before you apply it and one-click undo"
+authors = ["Zheer Khalid (https://zheer.dev)"]
+homepage = "https://zheer.dev"
+repository = "https://github.com/zheerkhalid/tintforge"
+license = "MIT"
+build = "build.rs"
+
+[lib]
+name = "tintforge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "TintForge"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts"] }
+# PNG for screenshots; JPEG/PNG/BMP to show wallpaper and lock screen pictures in the previews.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Native open/save dialogs.
+rfd = { version = "0.15", default-features = false }
+# The registry (real keys, or the sandbox root used by the tests).
+winreg = "0.52"
+# The window handle, for screenshots of TintForge's own window.
+raw-window-handle = "0.6"
+
+[dependencies.windows]
+version = "0.58"
+features = [
+    "Foundation",
+    "Storage",
+    "System_UserProfile",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_Console",
+    "Win32_System_SystemInformation",
+    "Win32_System_Time",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[build-dependencies]
+tiny-skia = "0.11"
+embed-resource = "2.5"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
