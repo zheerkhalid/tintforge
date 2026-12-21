@@ -368,6 +368,23 @@ pub struct Builds {
 }
 
 pub const WIN11: u32 = 22000;
+/// The newest Windows build TintForge's options were checked against. Newer
+/// builds (Insider builds, or releases after this one) get the same options:
+/// every rule is "from build N on", so they are treated as this build.
+pub const NEWEST_KNOWN: u32 = 26100;
+
+/// How the side rail names this Windows: the name line, and a note when the
+/// build is newer than TintForge knows.
+pub fn windows_label(build: u32, insider: bool) -> (String, Option<String>) {
+    let name = match (build >= WIN11, insider) {
+        (true, true) => "Windows 11 Insider",
+        (true, false) => "Windows 11",
+        (false, true) => "Windows 10 Insider",
+        (false, false) => "Windows 10",
+    };
+    let note = (build > NEWEST_KNOWN).then(|| format!("Newer than TintForge knows: the options for build {NEWEST_KNOWN} are used."));
+    (format!("{name} · build {build}"), note)
+}
 
 impl Builds {
     pub const ANY: Builds = Builds { min: 0, max: u32::MAX, gap: (0, 0) };

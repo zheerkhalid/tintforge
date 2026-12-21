@@ -1,6 +1,6 @@
 [package]
 name = "tintforge"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "TintForge - customize how Windows looks, with a preview of every option before you apply it and one-click undo"
 authors = ["Zheer Khalid (https://zheer.dev)"]
@@ -64,3 +64,9 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[dev-dependencies]
+# Clicks the real window code with synthetic pointer input (tests/ui_clicks.rs).
+egui_kittest = { version = "0.32", default-features = false }
+# egui_kittest turns on egui's accesskit; eframe's winit layer must match (tests only).
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts", "accesskit"] }

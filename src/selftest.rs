@@ -99,7 +99,7 @@ pub fn round_trip_all(sys: &mut dyn System) -> Result<usize, String> {
 pub fn run() -> i32 {
     println!("TintForge {} self-test (sandbox registry only)", env!("CARGO_PKG_VERSION"));
     let mut failed = 0;
-    for build in [19045u32, 22631, 26100] {
+    for build in [19045u32, 22631, 26100, 26300] {
         let root = format!(r"{}\selftest-{}-{build}", crate::registry::SANDBOX_BASE, std::process::id());
         let mut sys = match RegistrySystem::sandbox(&root, build) {
             Ok(s) => s,

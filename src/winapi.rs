@@ -283,6 +283,16 @@ pub fn windows_build() -> u32 {
         .unwrap_or(0)
 }
 
+/// True on a PC in the Windows Insider Program (read only: the channel Windows
+/// Update records for Insider builds).
+pub fn is_insider() -> bool {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+    winreg::RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(r"SOFTWARE\Microsoft\WindowsSelfHost\Applicability", KEY_READ)
+        .and_then(|k| k.get_value::<String, _>("BranchName"))
+        .is_ok_and(|b| !b.trim().is_empty())
+}
+
 pub fn is_admin() -> bool {
     unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() }
 }

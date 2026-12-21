@@ -7,7 +7,7 @@ pub mod preview;
 mod theme;
 mod widgets;
 
-pub use app::Options;
+pub use app::{App, Options, Page};
 use eframe::egui;
 
 pub const ICON_PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon-256.png"));
@@ -37,7 +37,7 @@ pub(crate) fn logo_texture(ctx: &egui::Context) -> egui::TextureHandle {
 }
 
 pub fn run(options: Options) -> Result<(), String> {
-    let title = if options.demo { "TintForge (demo)" } else { "TintForge" };
+    let title = if options.demo { "TintForge (demo)" } else if options.sandbox_root.is_some() { "TintForge (sandbox)" } else { "TintForge" };
     let mut viewport = egui::ViewportBuilder::default().with_title(title).with_inner_size([1440.0, 880.0]).with_min_inner_size([1080.0, 620.0]).with_icon(window_icon());
     if options.screenshot.is_some() {
         // Fully on screen: parts of a window outside the screen are not rendered, so
@@ -45,5 +45,5 @@ pub fn run(options: Options) -> Result<(), String> {
         viewport = viewport.with_position([0.0, 0.0]);
     }
     let native = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, persist_window: false, ..Default::default() };
-    eframe::run_native(title, native, Box::new(move |cc| Ok(Box::new(app::App::new(cc, options))))).map_err(|e| e.to_string())
+    eframe::run_native(title, native, Box::new(move |cc| Ok(Box::new(app::App::new(cc, options)?)))).map_err(|e| e.to_string())
 }

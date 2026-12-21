@@ -175,7 +175,7 @@ All screenshots are from `--demo` mode: the values, pictures and history are inv
 | File | What it is |
 |---|---|
 | [`TintForge-Setup.exe`](https://github.com/zheerkhalid/tintforge/releases/latest/download/TintForge-Setup.exe) | Installer for the current user. No administrator rights needed |
-| [`TintForge-1.0.0-portable-x64.zip`](https://github.com/zheerkhalid/tintforge/releases/latest) | Portable: unzip anywhere. History and settings stay in the `data` folder next to the EXE |
+| [`TintForge-1.0.1-portable-x64.zip`](https://github.com/zheerkhalid/tintforge/releases/latest) | Portable: unzip anywhere. History and settings stay in the `data` folder next to the EXE |
 | [`TintForge.exe`](https://github.com/zheerkhalid/tintforge/releases/latest/download/TintForge.exe) | The program on its own; data goes to `%APPDATA%\TintForge` |
 
 Windows 10 (1809 or later) or 11, 64-bit. One EXE, nothing else to install.
@@ -209,9 +209,9 @@ The `TINTFORGE_HOME` variable runs TintForge from another data folder.
 - **Uninstalling does not undo** appearance changes. Use History → Restore everything I changed first if you want them back. History stays in `%APPDATA%\TintForge`.
 - **Nothing is sent anywhere.** No telemetry and no update check.
 
-### Not tested yet (1.0.0)
+### Not tested yet (1.0.1)
 
-Tested: every option's apply → read back → undo cycle against a sandbox registry key for Windows 10 22H2, Windows 11 23H2 and 24H2 builds; build rules; history and undo chains; profiles; previews. **Not tested on a real PC** (this release was built without changing any real Windows settings):
+Tested: every option's apply → read back → undo cycle against a sandbox registry key for Windows 10 22H2, Windows 11 23H2, 24H2 and Insider (26300) builds; build rules; history and undo chains; profiles; previews; and clicks on every page's controls with synthetic mouse input (demo and sandbox, two window sizes). 1.0.1 fixes option cards whose buttons could not be clicked in 1.0.0. **Not tested on a real PC** (this release was built without changing any real Windows settings):
 
 - that Windows picks up each value right away (the settings broadcasts, Explorer restart, sign-out)
 - accent colours on the taskbar and title bars, transparency, cursor schemes and size

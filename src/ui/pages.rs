@@ -326,12 +326,12 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         widgets::card(ui, |ui| {
             widgets::section(ui, "Tools");
             widgets::setting_row(ui, "Restart Explorer", "Makes taskbar, Start, desktop and context menu changes show. Open File Explorer windows close.", |ui| {
-                if widgets::button_enabled(ui, &Icon::RESTART.with("Restart Explorer"), !app.demo).clicked() {
+                if widgets::button_enabled(ui, &Icon::RESTART.with("Restart Explorer"), !app.demo && !app.sandboxed).clicked() {
                     app.dialog = Some(Dialog::RestartExplorer);
                 }
             });
             widgets::setting_row(ui, "Refresh the icon cache", "When icons show blank or old pictures. Runs Windows' own ie4uinit.exe -show; nothing is deleted.", |ui| {
-                if widgets::button_enabled(ui, &Icon::REFRESH.with("Refresh icons"), !app.demo).clicked() {
+                if widgets::button_enabled(ui, &Icon::REFRESH.with("Refresh icons"), !app.demo && !app.sandboxed).clicked() {
                     match crate::winapi::rebuild_icon_cache() {
                         Ok(()) => app.toast(ui.ctx(), "Windows was asked to refresh its icons.", false),
                         Err(e) => app.toast(ui.ctx(), e, true),
@@ -340,7 +340,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
             });
             let admin = app.sys.is_admin();
             widgets::setting_row(ui, "Administrator rights", if admin { "TintForge runs as administrator, so the two sign-in screen policies can be changed." } else { "Only the two sign-in screen policies need them. Everything else works for your account alone." }, |ui| {
-                if !admin && widgets::button_enabled(ui, &Icon::SHIELD.with("Restart as administrator"), !app.demo).clicked() {
+                if !admin && widgets::button_enabled(ui, &Icon::SHIELD.with("Restart as administrator"), !app.demo && !app.sandboxed).clicked() {
                     match crate::winapi::relaunch_as_admin() {
                         Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
                         Err(e) => app.toast(ui.ctx(), e, true),

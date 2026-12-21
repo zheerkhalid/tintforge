@@ -17,7 +17,7 @@ fn sys(build: u32) -> MemorySystem {
     m
 }
 
-const BUILDS: [u32; 6] = [17763, 19045, 22000, 22621, 22631, 26100];
+const BUILDS: [u32; 7] = [17763, 19045, 22000, 22621, 22631, 26100, 26300];
 
 #[test]
 fn catalog_is_consistent_on_every_build() {
@@ -329,4 +329,33 @@ fn every_preview_draws_for_every_choice() {
         });
         assert!(drawn > 300);
     }
+}
+
+#[test]
+fn newer_builds_get_the_newest_known_options() {
+    // An Insider build (26300) is newer than TintForge knows: it must offer
+    // exactly what 26100 offers, not fewer options or "unsupported".
+    let known = sys(NEWEST_KNOWN);
+    let newer = sys(26300);
+    let a = catalog::build(&known);
+    let b = catalog::build(&newer);
+    assert_eq!(a.len(), b.len());
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.id, y.id);
+        assert_eq!(engine::applies(x, NEWEST_KNOWN), engine::applies(y, 26300), "{}", x.id);
+        let kx: Vec<&str> = engine::choices_for(x, NEWEST_KNOWN).iter().map(|c| c.key.as_str()).collect();
+        let ky: Vec<&str> = engine::choices_for(y, 26300).iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(kx, ky, "{}", x.id);
+    }
+}
+
+#[test]
+fn windows_label_is_plain_information() {
+    assert_eq!(windows_label(26100, false), ("Windows 11 · build 26100".to_string(), None));
+    assert_eq!(windows_label(19045, false).0, "Windows 10 · build 19045");
+    let (name, note) = windows_label(26300, true);
+    assert_eq!(name, "Windows 11 Insider · build 26300");
+    let note = note.expect("a note for a newer build");
+    assert!(note.contains("26100") && note.starts_with("Newer than TintForge knows"), "{note}");
+    assert!(windows_label(26300, false).1.is_some());
 }

@@ -376,7 +376,22 @@ pub fn option_card(app: &mut App, ui: &mut Ui, s: &Setting) {
     } else {
         Stroke::new(1.0_f32, p.border)
     };
-    let resp = Frame::new().fill(p.card).stroke(stroke).corner_radius(12).inner_margin(Margin::same(14)).show(ui, |ui| {
+    // The whole card is clickable (it selects the option for the detail pane),
+    // but it must sit BEHIND its buttons. A `ui.interact` over the card's rect
+    // after the contents registers it on top, and egui gives a click to the
+    // top-most widget, so every choice button and "Details" lost its clicks
+    // (TintForge 1.0.0). `UiBuilder::sense` registers the card first instead.
+    let card = ui.scope_builder(egui::UiBuilder::new().id_salt(("card", s.id)).sense(Sense::click()), |ui| {
+        option_card_frame(app, ui, s, stroke, selected, staged)
+    });
+    if card.response.clicked() {
+        app.selected = Some(s.id);
+    }
+}
+
+fn option_card_frame(app: &mut App, ui: &mut Ui, s: &Setting, stroke: Stroke, selected: bool, staged: Option<String>) {
+    let p = pal(ui);
+    Frame::new().fill(p.card).stroke(stroke).corner_radius(12).inner_margin(Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let wide = ui.available_width() > 640.0 && app.prefs.card_previews;
         ui.horizontal_top(|ui| {
@@ -412,10 +427,6 @@ pub fn option_card(app: &mut App, ui: &mut Ui, s: &Setting) {
             }
         });
     });
-    let r = ui.interact(resp.response.rect, egui::Id::new(("card", s.id)), Sense::click());
-    if r.clicked() {
-        app.selected = Some(s.id);
-    }
 }
 
 /// The right-hand pane: big previews and exactly what an option changes.

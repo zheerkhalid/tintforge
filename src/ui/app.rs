@@ -18,6 +18,11 @@ pub struct Options {
     pub light: bool,
     pub screenshot: Option<PathBuf>,
     pub view: Option<String>,
+    /// Developer flag `--sandbox-root`: read and write only below
+    /// HKCU\Software\TintForgeTest\..., keep no history or settings.
+    pub sandbox_root: Option<String>,
+    /// Developer flag `--build`: the Windows build the sandbox pretends to be.
+    pub build: Option<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,7 +54,11 @@ struct Shot {
 pub struct App {
     pub sys: Box<dyn System>,
     pub demo: bool,
+    /// Running against a sandbox registry key (`--sandbox-root`): nothing is saved.
+    pub sandboxed: bool,
     pub build: u32,
+    /// The PC is in the Windows Insider Program (only shown in the side rail).
+    pub insider: bool,
     pub catalog: Vec<Setting>,
     pub current: HashMap<&'static str, Current>,
     /// Option id -> choice key waiting in "Review changes".
@@ -84,15 +93,18 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext, options: Options) -> App {
+    pub fn new(cc: &eframe::CreationContext, options: Options) -> Result<App, String> {
         if options.screenshot.is_none() {
             theme::set_high_contrast(crate::winapi::high_contrast());
         }
-        theme::install(&cc.egui_ctx);
-        let hwnd = window_handle(cc);
         let mut toasts = Vec::new();
-        let (sys, journal, mut prefs): (Box<dyn System>, Journal, Prefs) = if options.demo {
-            (Box::new(crate::demo::system()), crate::demo::journal(), Prefs { card_previews: true, ..Default::default() })
+        let (sys, journal, prefs): (Box<dyn System>, Journal, Prefs) = if options.demo {
+            let mut m = crate::demo::system();
+            m.build = options.build.unwrap_or(m.build);
+            (Box::new(m), crate::demo::journal(), Prefs { card_previews: true, ..Default::default() })
+        } else if let Some(root) = &options.sandbox_root {
+            let build = options.build.unwrap_or_else(crate::winapi::windows_build);
+            (Box::new(crate::registry::RegistrySystem::sandbox(root, build)?), Journal::default(), Prefs::default())
         } else {
             let journal = match Journal::load(&crate::paths::data_dir()) {
                 Ok(j) => j,
@@ -103,18 +115,34 @@ impl App {
             };
             (Box::new(crate::registry::RegistrySystem::live()), journal, Prefs::load(&crate::paths::settings_file()))
         };
+        let live = !options.demo && options.sandbox_root.is_none();
+        let mut app = App::with_system(&cc.egui_ctx, sys, journal, prefs, options);
+        app.hwnd = window_handle(cc);
+        app.insider = live && crate::winapi::is_insider();
+        app.toasts.extend(toasts);
+        Ok(app)
+    }
+
+    /// The window state over any system (the demo, a sandbox, the real PC).
+    /// Also used by the UI tests, which drive it with synthetic input.
+    pub fn with_system(ctx: &egui::Context, sys: Box<dyn System>, journal: Journal, mut prefs: Prefs, options: Options) -> App {
+        theme::install(ctx);
+        let hwnd = None;
+        let toasts = Vec::new();
         if options.light {
             prefs.theme = ThemeChoice::Light;
         } else if options.screenshot.is_some() {
             prefs.theme = ThemeChoice::Dark;
         }
-        theme::apply_choice(&cc.egui_ctx, prefs.theme);
+        theme::apply_choice(ctx, prefs.theme);
         let build = sys.build();
         let catalog = crate::catalog::build(sys.as_ref());
         let mut app = App {
             sys,
             demo: options.demo,
+            sandboxed: options.sandbox_root.is_some(),
             build,
+            insider: false,
             catalog,
             current: HashMap::new(),
             staged: BTreeMap::new(),
@@ -147,6 +175,12 @@ impl App {
         }
         app.selected = app.first_in(Category::Theme);
         app
+    }
+
+    /// Fonts and colours on another egui context (the UI tests' own).
+    pub fn install_style(&self, ctx: &egui::Context) {
+        theme::install(ctx);
+        theme::apply_choice(ctx, self.prefs.theme);
     }
 
     /// Reads every option from Windows (or the demo).
@@ -251,7 +285,7 @@ impl App {
     }
 
     pub fn save_journal(&mut self) {
-        if self.demo {
+        if self.demo || self.sandboxed {
             return;
         }
         if let Err(e) = self.journal.save(&crate::paths::data_dir()) {
@@ -260,7 +294,7 @@ impl App {
     }
 
     pub fn save_prefs(&mut self) {
-        if !self.demo && !self.screenshot_mode {
+        if !self.demo && !self.sandboxed && !self.screenshot_mode {
             let _ = self.prefs.save(&crate::paths::settings_file());
         }
     }
@@ -349,7 +383,7 @@ impl App {
     }
 
     pub fn restart_explorer(&mut self, ctx: &egui::Context) {
-        if self.demo {
+        if self.demo || self.sandboxed {
             self.toast(ctx, "Demo: Explorer is not restarted.", false);
             return;
         }
@@ -414,9 +448,21 @@ impl App {
                 self.page = Page::Settings;
             }
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                let name = if self.build >= crate::model::WIN11 { "Windows 11" } else { "Windows 10" };
-                ui.label(RichText::new(format!("{name} · build {}{}", self.build, if self.demo { " (invented)" } else { "" })).size(11.5).color(p.faint));
-                ui.label(RichText::new("No code injection. No patched system files.").size(11.5).color(p.faint));
+                // Plain information, in muted colours: which Windows this is, and
+                // how TintForge works. Details are in the tooltips.
+                let (name, newer) = crate::model::windows_label(self.build, self.insider);
+                let name = if self.demo { format!("{name} (invented)") } else { name };
+                let mut tip = String::from("TintForge reads the Windows build to show only the options that work on it.");
+                if newer.is_some() {
+                    tip = format!("{tip}\n\nThis build is newer than TintForge knows (for example an Insider build), so it gets the options of build {}. If Windows refuses a change, TintForge tells you when you apply it.", crate::model::NEWEST_KNOWN);
+                }
+                ui.spacing_mut().item_spacing.y = 4.0;
+                if let Some(n) = &newer {
+                    ui.add(egui::Label::new(RichText::new(n).size(11.0).color(p.faint)).wrap()).on_hover_text(&tip);
+                }
+                rail_line(ui, Icon::INFO, p.faint, &name, p.muted).on_hover_text(&tip);
+                ui.add_space(4.0);
+                rail_line(ui, Icon::SHIELD, p.ok.gamma_multiply(0.85), "Safe way of working", p.muted).on_hover_text(SAFE_TEXT);
             });
         });
     }
@@ -636,6 +682,17 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame(ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_prefs();
+    }
+}
+
+impl App {
+    /// One frame of the whole window (eframe calls it; so do the UI tests).
+    pub fn frame(&mut self, ctx: &egui::Context) {
         self.apply_view(ctx);
         self.hover = self.hover_next.take();
         self.rail(ctx);
@@ -665,10 +722,6 @@ impl eframe::App for App {
         }
         self.handle_screenshot(ctx);
     }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.save_prefs();
-    }
 }
 
 fn window_handle(cc: &eframe::CreationContext) -> Option<isize> {
@@ -677,6 +730,21 @@ fn window_handle(cc: &eframe::CreationContext) -> Option<isize> {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
         _ => None,
     }
+}
+
+/// The hover text of "Safe way of working" in the side rail.
+const SAFE_TEXT: &str = "TintForge changes only settings Windows itself reads: your account's registry values, two documented sign-in policies and Windows' own settings functions.\n\nNo code injection. No patched system files.\n\nEvery value it replaces is saved first, so each change can be undone in History.";
+
+/// A small icon and text on one line, in the side rail's footer.
+fn rail_line(ui: &mut egui::Ui, icon: Icon, icon_colour: Color32, text: &str, colour: Color32) -> egui::Response {
+    let mut job = egui::text::LayoutJob::default();
+    let font = egui::FontId::proportional(11.5);
+    if !icon.glyph().is_empty() {
+        job.append(icon.glyph(), 0.0, egui::TextFormat::simple(font.clone(), icon_colour));
+        job.append(" ", 0.0, egui::TextFormat::simple(font.clone(), colour));
+    }
+    job.append(text, 0.0, egui::TextFormat::simple(font, colour));
+    ui.add(egui::Label::new(job))
 }
 
 /// A row in the side rail.

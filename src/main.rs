@@ -49,6 +49,22 @@ fn main() {
                     None => fail("--screenshot needs a file name"),
                 }
             }
+            // Hidden developer flags: open the window over a sandbox registry key
+            // (below HKCU\Software\TintForgeTest) as if it were this PC, and
+            // pretend to be another Windows build there.
+            "--sandbox-root" => {
+                i += 1;
+                let root = args.get(i).cloned().unwrap_or_default();
+                let root = root.strip_prefix(r"HKCU\").or_else(|| root.strip_prefix(r"HKEY_CURRENT_USER\")).unwrap_or(&root).to_string();
+                options.sandbox_root = Some(root);
+            }
+            "--build" => {
+                i += 1;
+                match args.get(i).and_then(|b| b.parse().ok()) {
+                    Some(b) => options.build = Some(b),
+                    None => fail("--build needs a build number, like --build 26300"),
+                }
+            }
             "--view" => {
                 i += 1;
                 options.view = args.get(i).cloned();
@@ -79,6 +95,9 @@ fn main() {
             other => fail(&format!("Unknown option: {other}\n\n{HELP}")),
         }
         i += 1;
+    }
+    if options.build.is_some() && options.sandbox_root.is_none() && !options.demo {
+        fail("--build works only with --sandbox-root or --demo.");
     }
     if options.screenshot.is_some() && !options.demo {
         fail("--screenshot works only with --demo, so no real settings appear in pictures.");
