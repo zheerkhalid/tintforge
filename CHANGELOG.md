@@ -4,6 +4,32 @@ All notable changes to TintForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-23
+
+### Fixed
+
+- **History is never lost to a damaged file.** The file is kept under another name and the copy made
+  before the last change is used; before, the next change wrote over it. Two TintForge windows no
+  longer overwrite each other's history.
+- Undoing older entries while a newer one stays keeps the very first value, so undoing the newer one
+  later goes all the way back.
+- When Windows keeps another value than the one written, that is still reported, and now also
+  recorded in History so it can be undone.
+- **Restart Explorer** no longer opens an extra File Explorer window, and leaves the Explorer of
+  other people signed in to the PC alone.
+- **Pointer schemes**: the Windows default was listed twice (as "Windows Aero" too) and could show as
+  "Set another way". The large variants have the names Windows itself uses.
+- Pointer speed and wheel lines between the listed choices show their value, such as "Custom (5 of
+  20)". Any length of pointer trail counts as on. "Combine taskbar buttons" is recognised when only
+  the main taskbar's value is set.
+- **Switching the light and dark schedule on** also sets the look for the time it is now, not only
+  from the next switch on. Uninstalling TintForge removes the schedule's task.
+- "Restart as administrator" takes the staged changes along.
+- Choices that cannot be applied stay in Review with the reason, instead of "Nothing to change".
+- The preview follows the pointer at once, clearing a search returns to the page of the option shown
+  on the right, and using any control on a card shows that option on the right.
+- A new pointer size is handed to Windows directly, so that it should not need a new sign-in.
+
 ## [1.0.1] - 2026-12-21
 
 ### Fixed

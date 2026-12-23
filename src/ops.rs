@@ -22,6 +22,18 @@ impl Done {
         self.outcomes.iter().filter(|o| o.error.is_none()).count()
     }
 
+    /// Adds what a second step did.
+    pub fn join(&mut self, other: Done) {
+        self.outcomes.extend(other.outcomes);
+        for r in other.manual {
+            if !self.manual.contains(&r) {
+                self.manual.push(r);
+            }
+        }
+        self.refresh_errors.extend(other.refresh_errors);
+        self.closed += other.closed;
+    }
+
     pub fn errors(&self) -> Vec<String> {
         self.outcomes.iter().filter_map(|o| o.error.as_ref().map(|e| format!("{}: {e}", o.change.title))).collect()
     }

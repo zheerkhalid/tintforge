@@ -319,8 +319,8 @@ pub fn build(sys: &dyn System) -> Vec<Setting> {
             "Whether several windows of the same app share one taskbar button, or each window gets its own button with its title.",
             Kind::Choices(vec![
                 ch("always", "Always, hide labels", vec![wi(adv("TaskbarGlomLevel"), dw(0)), wi(adv("MMTaskbarGlomLevel"), dw(0))]),
-                ch("full", "When the taskbar is full", vec![w(adv("TaskbarGlomLevel"), dw(1)), w(adv("MMTaskbarGlomLevel"), dw(1))]),
-                ch("never", "Never", vec![w(adv("TaskbarGlomLevel"), dw(2)), w(adv("MMTaskbarGlomLevel"), dw(2))]),
+                ch("full", "When the taskbar is full", vec![w(adv("TaskbarGlomLevel"), dw(1)), wi(adv("MMTaskbarGlomLevel"), dw(1))]),
+                ch("never", "Never", vec![w(adv("TaskbarGlomLevel"), dw(2)), wi(adv("MMTaskbarGlomLevel"), dw(2))]),
             ]),
             "always",
             Scene::Taskbar,
@@ -1070,7 +1070,10 @@ pub fn cursor_schemes(sys: &dyn System) -> Vec<Choice> {
         }
     }
     if !list.iter().any(|(n, _, _)| n == "Windows Default") {
-        list.push(("Windows Default".into(), default_scheme_paths(), 2));
+        // The list in the registry calls the default "Windows Aero".
+        let own = default_scheme_paths();
+        list.retain(|(_, paths, source)| *source != 2 || !same_paths(paths, &own));
+        list.push(("Windows Default".into(), own, 2));
     }
     list.sort_by(|a, b| scheme_rank(&a.0).cmp(&scheme_rank(&b.0)).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
     list.into_iter()
@@ -1086,9 +1089,35 @@ pub fn cursor_schemes(sys: &dyn System) -> Vec<Choice> {
                 .collect();
             writes.push(w(Target::hkcu(CURSORS, ""), sz(&name)));
             writes.push(w(Target::hkcu(CURSORS, "Scheme Source"), dw(source)));
-            ch(&name, &name, writes)
+            // The names the Windows mouse settings show for these (the
+            // registry has its own, one with a typing mistake).
+            let label = match name.as_str() {
+                "Windows Aero L" => "Windows Default (large)",
+                "Windows Aero XL" | "Windows Aero XL)" => "Windows Default (extra large)",
+                n => n,
+            };
+            ch(&name, label, writes)
         })
         .collect()
+}
+
+/// A pointer path in one spelling: Windows writes them with and without
+/// `%SystemRoot%`.
+fn pointer_path(p: &str) -> String {
+    let p = p.trim().trim_matches('"').to_lowercase().replace('/', "\\");
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
+    p.replace("%systemroot%", &root).replace("%windir%", &root)
+}
+
+fn same_paths(a: &str, b: &str) -> bool {
+    let part = |s: &str, i: usize| pointer_path(s.split(',').nth(i).unwrap_or(""));
+    (0..CURSOR_ROLES.len()).all(|i| part(a, i) == part(b, i))
+}
+
+/// Whether the pointer files in use are the ones of this scheme.
+pub fn same_pointers(c: &Choice, get: &dyn Fn(&Target) -> Snap) -> bool {
+    let path = |v: &Snap| v.as_ref().and_then(|v| v.as_str().map(pointer_path)).unwrap_or_default();
+    c.writes.iter().take(CURSOR_ROLES.len()).all(|w| path(&get(&w.target)) == path(&w.val))
 }
 
 fn scheme_rank(name: &str) -> u8 {

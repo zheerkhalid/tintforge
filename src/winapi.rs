@@ -9,6 +9,7 @@ use crate::backend::Res;
 use crate::model::{Api, Refresh, RegValue, Snap};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::Shell::{SHAppBarMessage, SHChangeNotify, ShellExecuteW, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
@@ -161,6 +162,16 @@ pub fn refresh(what: Refresh) -> Res<()> {
         },
         Refresh::Cursors => unsafe {
             SystemParametersInfoW(SPI_SETCURSORS, 0, None, flags()).map_err(|e| e.to_string())?;
+            // The pointer size is taken over by a call of its own, the one the
+            // Settings app makes (it has no public name). Without it the size
+            // changes at the next sign-in, so a failure is not an error.
+            const SPI_SETCURSORSIZE: SYSTEM_PARAMETERS_INFO_ACTION = SYSTEM_PARAMETERS_INFO_ACTION(0x2029);
+            let base = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+                .open_subkey(crate::catalog::CURSORS)
+                .and_then(|k| k.get_value::<u32, _>("CursorBaseSize"))
+                .unwrap_or(32)
+                .clamp(32, 256);
+            let _ = SystemParametersInfoW(SPI_SETCURSORSIZE, 0, Some(base as usize as *mut _), flags());
         },
         Refresh::Wallpaper => {
             let cur = api_get(Api::Wallpaper)?;
@@ -180,8 +191,9 @@ pub fn path_from_file_uri(uri: &str) -> Option<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(b) = u8::from_str_radix(&rest[i + 1..i + 3], 16) {
+        if bytes[i] == b'%' {
+            // `get`: what follows may be the middle of a longer character.
+            if let Some(b) = rest.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(b);
                 i += 3;
                 continue;
@@ -327,10 +339,28 @@ pub fn local_time_text(unix: i64) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute)
 }
 
-/// Restarts Explorer: ends it and starts it again. Open File Explorer windows close.
+/// Restarts Explorer: ends it, and starts it when Windows does not do so
+/// itself. Open File Explorer windows close.
 pub fn restart_explorer() -> Res<()> {
-    let _ = Command::new("taskkill.exe").args(["/f", "/im", "explorer.exe"]).creation_flags(NO_WINDOW).status();
-    std::thread::sleep(std::time::Duration::from_millis(900));
+    let mut session = 0u32;
+    // SAFETY: writes into a local.
+    let known = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) }.is_ok();
+    let mut kill = Command::new("taskkill.exe");
+    kill.args(["/f", "/im", "explorer.exe"]);
+    if known {
+        // Not the Explorer of other people signed in to this PC.
+        kill.args(["/fi", &format!("SESSION eq {session}")]);
+    }
+    let _ = kill.creation_flags(NO_WINDOW).status();
+    // Windows starts the taskbar again on its own. Starting a second
+    // Explorer meanwhile would only open a File Explorer window.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    for _ in 0..20 {
+        if !taskbar().0.is_null() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
     let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     Command::new(format!(r"{windir}\explorer.exe")).spawn().map(|_| ()).map_err(|e| format!("Explorer could not be started again: {e}. Press Ctrl+Shift+Esc, then File › Run new task › explorer."))
 }
@@ -372,6 +402,7 @@ mod tests {
     #[test]
     fn file_uris() {
         assert_eq!(super::path_from_file_uri("file:///C:/Pics/A%20B.jpg").as_deref(), Some(r"C:\Pics\A B.jpg"));
+        assert_eq!(super::path_from_file_uri("file:///C:/100%س/a%2").as_deref(), Some(r"C:\100%س\a%2"));
         assert_eq!(super::path_from_file_uri("ms-appdata:///x"), None);
     }
 }

@@ -341,6 +341,8 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
             let admin = app.sys.is_admin();
             widgets::setting_row(ui, "Administrator rights", if admin { "TintForge runs as administrator, so the two sign-in screen policies can be changed." } else { "Only the two sign-in screen policies need them. Everything else works for your account alone." }, |ui| {
                 if !admin && widgets::button_enabled(ui, &Icon::SHIELD.with("Restart as administrator"), !app.demo && !app.sandboxed).clicked() {
+                    // What is staged goes along to the new window.
+                    app.carry_staged(&crate::paths::data_dir());
                     match crate::winapi::relaunch_as_admin() {
                         Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
                         Err(e) => app.toast(ui.ctx(), e, true),

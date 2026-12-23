@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+const BACKUP: &str = "journal.backup.json";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: u64,
@@ -64,12 +66,32 @@ impl Journal {
         }
     }
 
+    /// The history for the window. A damaged file is kept under another name
+    /// (never written over) and the copy of the save before it is used.
+    pub fn open(dir: &Path) -> (Journal, Option<String>) {
+        let e = match Self::load(dir) {
+            Ok(j) => return (j, None),
+            Err(e) => e,
+        };
+        let kept = (1..1000).map(|n| format!("journal.damaged-{n}.json")).find(|n| !dir.join(n).exists()).unwrap_or_default();
+        let note = match std::fs::rename(Self::path(dir), dir.join(&kept)) {
+            Ok(()) => format!("{e}. The file was kept as {kept}."),
+            Err(_) => e,
+        };
+        let backup = std::fs::read_to_string(dir.join(BACKUP)).ok().and_then(|t| serde_json::from_str(&t).ok());
+        match backup {
+            Some(j) => (j, Some(format!("{note} History continues from the copy made before the last change."))),
+            None => (Journal::default(), Some(format!("{note} History starts empty."))),
+        }
+    }
+
     /// Saves atomically (write a temporary file, then rename it over).
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         let tmp = dir.join("journal.json.tmp");
         std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        let _ = std::fs::copy(Self::path(dir), dir.join(BACKUP));
         std::fs::rename(&tmp, Self::path(dir)).map_err(|e| e.to_string())
     }
 
@@ -89,7 +111,7 @@ impl Journal {
         let done: Vec<&Outcome> = outcomes
             .iter()
             .filter(|o| {
-                o.error.is_none() && !snap_same(&o.change.before, &o.change.after)
+                (o.error.is_none() || o.altered) && !snap_same(&o.change.before, &o.change.after)
             })
             .collect();
         if done.is_empty() {
@@ -237,19 +259,21 @@ impl Journal {
         // An overwritten entry that is undone hands its "before" to the next
         // entry on the same target that stays, so undoing that one later goes
         // all the way back.
-        let ids: Vec<u64> = close.iter().copied().collect();
+        // Newest first, so that the oldest value is the one that stays.
+        let ids: Vec<u64> = close.iter().rev().copied().collect();
         for id in ids {
             let Some(pos) = self.entries.iter().position(|e| e.id == id) else {
                 continue;
             };
             let target = self.entries[pos].target.clone();
-            let before = self.entries[pos].before.clone();
+            let (before, from) = (self.entries[pos].before.clone(), self.entries[pos].from.clone());
             if let Some(next) = self
                 .entries
                 .iter_mut()
                 .find(|e| e.id > id && !e.undone && !close.contains(&e.id) && e.target == target)
             {
                 next.before = before;
+                next.from = from;
             }
         }
         let mut n = 0;

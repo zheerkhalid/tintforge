@@ -66,6 +66,7 @@ pub fn journal() -> Journal {
     let ch = |setting: &str, title: &str, from: &str, to: &str, t: Target, before: u32, after: u32| Outcome {
         change: Change { setting: setting.into(), title: title.into(), from: from.into(), to: to.into(), to_key: String::new(), target: t, before: Some(d(before)), after: Some(d(after)) },
         error: None,
+        altered: false,
     };
     let day = 86_400;
     let base = 1_797_000_000;

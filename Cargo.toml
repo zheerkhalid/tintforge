@@ -1,6 +1,6 @@
 [package]
 name = "tintforge"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 description = "TintForge - customize how Windows looks, with a preview of every option before you apply it and one-click undo"
 authors = ["Zheer Khalid (https://zheer.dev)"]
@@ -41,6 +41,7 @@ features = [
     "Win32_Graphics_Gdi",
     "Win32_Storage_Xps",
     "Win32_System_Console",
+    "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_Time",
     "Win32_UI_Accessibility",

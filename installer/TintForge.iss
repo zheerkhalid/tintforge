@@ -2,7 +2,7 @@
 ; No file associations, services or startup entries are registered.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.1"
+  #define AppVersion "1.0.2"
 #endif
 ; Where cargo put the build (scripts\package.ps1 passes CARGO_TARGET_DIR when it is set).
 #ifndef TargetDir
@@ -52,6 +52,10 @@ Name: "{autodesktop}\TintForge"; Filename: "{app}\TintForge.exe"; Tasks: desktop
 
 [Run]
 Filename: "{app}\TintForge.exe"; Description: "{cm:LaunchProgram,TintForge}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; The light and dark schedule is a task that starts TintForge.exe: without the program it would only fail.
+Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""\TintForge\Light and dark schedule"" /f"; Flags: runhidden; RunOnceId: "RemoveSchedule"
 
 [UninstallDelete]
 ; %APPDATA%\TintForge (the history with every replaced value, copies of replaced pictures and

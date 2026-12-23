@@ -359,3 +359,97 @@ fn windows_label_is_plain_information() {
     assert!(note.contains("26100") && note.starts_with("Newer than TintForge knows"), "{note}");
     assert!(windows_label(26300, false).1.is_some());
 }
+
+fn entry_change(from: u32, to: u32) -> engine::Outcome {
+    let d = |n| Some(RegValue::Dword(n));
+    engine::Outcome {
+        change: engine::Change {
+            setting: "x".into(),
+            title: "X".into(),
+            from: from.to_string(),
+            to: to.to_string(),
+            to_key: String::new(),
+            target: Target::hkcu(catalog::ADV, "X"),
+            before: d(from),
+            after: d(to),
+        },
+        error: None,
+        altered: false,
+    }
+}
+
+#[test]
+fn undoing_older_entries_keeps_the_first_value_for_the_one_that_stays() {
+    let mut j = Journal::default();
+    for (a, b) in [(1, 2), (2, 3), (3, 4)] {
+        j.record("t", &[entry_change(a, b)], 0);
+    }
+    let ids: Vec<u64> = j.entries.iter().map(|e| e.id).collect();
+    let steps = j.undo_plan(&ids[..2]);
+    assert!(steps.iter().all(|s| s.change.is_none()), "both were replaced later: nothing to write");
+    j.commit_undo(&steps, |_| true);
+    let left = j.latest_active();
+    assert_eq!(left.len(), 1);
+    assert_eq!((left[0].before.clone(), left[0].from.as_str()), (Some(RegValue::Dword(1)), "1"));
+}
+
+#[test]
+fn a_damaged_history_is_kept_and_the_copy_is_used() {
+    let dir = std::env::temp_dir().join(format!("tintforge-journal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut j = Journal::default();
+    j.record("one", &[entry_change(1, 2)], 0);
+    j.save(&dir).unwrap();
+    let one = j.clone();
+    j.record("two", &[entry_change(2, 3)], 0);
+    j.save(&dir).unwrap();
+    assert_eq!(Journal::open(&dir), (j, None));
+    std::fs::write(Journal::path(&dir), "{ half").unwrap();
+    let (back, note) = Journal::open(&dir);
+    assert_eq!(back, one);
+    assert!(note.unwrap().contains("journal.damaged-1.json"));
+    assert_eq!(std::fs::read_to_string(dir.join("journal.damaged-1.json")).unwrap(), "{ half");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pointer_schemes_as_a_real_pc_lists_them() {
+    let mut m = MemorySystem::new(26100);
+    let own = catalog::default_scheme_paths();
+    let hklm = |n: &str| Target::reg(Hive::LocalMachine, catalog::SCHEMES, n);
+    let res = r"@%systemroot%\system32\main.cpl,-1020";
+    m.put(hklm("Windows Aero"), RegValue::ExpandString(format!("{own},{res}")));
+    m.put(hklm("Windows Aero L"), RegValue::ExpandString(format!("{},{res}", own.replace(".cur", "_l.cur"))));
+    m.put(hklm("Windows Aero XL)"), RegValue::ExpandString(format!("{},{res}", own.replace(".cur", "_xl.cur"))));
+    let cat = catalog::build(&m);
+    let s = catalog::find(&cat, "mouse.scheme").unwrap();
+    let labels: Vec<&str> = s.choices().iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels.iter().filter(|l| l.starts_with("Windows Default")).count(), 3, "{labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Aero")), "{labels:?}");
+    // In use under Windows' own name, with the paths written out.
+    m.put(Target::hkcu(catalog::CURSORS, ""), RegValue::String("Windows Aero".into()));
+    let root = std::env::var("SystemRoot").unwrap();
+    for w in s.choices()[0].writes.iter().take(17) {
+        let v = w.val.as_ref().unwrap().as_str().unwrap().replace("%SystemRoot%", &root);
+        m.put(w.target.clone(), RegValue::String(v));
+    }
+    assert_eq!(engine::current(&m, s).key.as_deref(), Some("Windows Default"));
+}
+
+#[test]
+fn numbers_between_the_choices_are_shown() {
+    let mut m = sys(26100);
+    let cat = catalog::build(&m);
+    let now = |m: &MemorySystem, id: &str| engine::current(m, catalog::find(&cat, id).unwrap());
+    m.put(Target::api(Api::MouseSpeed), RegValue::Dword(5));
+    assert_eq!(now(&m, "mouse.speed").label, "Custom (5 of 20)");
+    m.put(Target::api(Api::WheelLines), RegValue::Dword(7));
+    assert_eq!(now(&m, "mouse.wheel").label, "Custom (7 lines)");
+    for (n, key) in [(0, "off"), (1, "off"), (4, "on")] {
+        m.put(Target::api(Api::MouseTrails), RegValue::Dword(n));
+        assert_eq!(now(&m, "mouse.trails").key.as_deref(), Some(key));
+    }
+    // One screen's taskbar level alone is enough.
+    m.put(Target::hkcu(catalog::ADV, "TaskbarGlomLevel"), RegValue::Dword(2));
+    assert_eq!(now(&m, "taskbar.combine").key.as_deref(), Some("never"));
+}

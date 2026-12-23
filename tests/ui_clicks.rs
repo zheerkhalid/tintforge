@@ -318,3 +318,45 @@ fn search_results_stage_a_click() {
         assert!(r.app().staged.contains_key("taskbar.align"), "{mode:?} {size:?} {build}: search card click");
     });
 }
+
+#[test]
+fn staged_choices_go_along_to_the_window_started_as_administrator() {
+    let dir = std::env::temp_dir().join(format!("tintforge-carry-{}", std::process::id()));
+    every_case(|mode, size, build| {
+        let mut r = rig(mode, size, build, "taskbar");
+        let cur = r.app().current_key("taskbar.align").unwrap();
+        let want = if cur == "left" { "centre" } else { "left" };
+        let want = r.app().setting("taskbar.align").unwrap().choices().iter().map(|c| c.key.clone()).find(|k| *k != cur).unwrap_or(want.into());
+        r.app().stage("taskbar.align", &want);
+        r.app().carry_staged(&dir);
+        let mut next = rig(mode, size, build, "taskbar");
+        next.app().staged.clear();
+        next.app().take_carried(&dir);
+        assert_eq!(next.app().staged.get("taskbar.align"), Some(&want));
+        assert_eq!(next.app().page, Page::Review);
+        // Only once.
+        next.app().staged.clear();
+        next.app().take_carried(&dir);
+        assert!(next.app().staged.is_empty());
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn switching_the_schedule_on_changes_the_look_at_once() {
+    every_case(|mode, size, build| {
+        if mode != Mode::Sandbox {
+            return;
+        }
+        let mut r = rig(mode, size, build, "taskbar");
+        // Light and dark around a minute from now cannot flip during the test.
+        let now = tintforge::winapi::local_minutes();
+        let (light, dark) = ((now + 1440 - 60) % 1440, (now + 600) % 1440);
+        for (l, d, look) in [(light, dark, "light"), (dark, light, "dark")] {
+            r.app().stage("theme.schedule", &tintforge::schedule::key(l, d));
+            let ctx = r.h.ctx.clone();
+            r.app().apply_staged(&ctx);
+            assert_eq!(r.app().current_key("theme.apps").as_deref(), Some(look));
+        }
+    });
+}

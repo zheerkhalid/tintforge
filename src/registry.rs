@@ -291,7 +291,8 @@ pub fn keep_copy(dir: &std::path::Path, path: &str) -> Option<String> {
     std::fs::create_dir_all(dir).ok()?;
     let ext = src.extension().and_then(|e| e.to_str()).filter(|e| crate::engine::is_picture(&format!("x.{e}"))).unwrap_or("jpg");
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let dest = dir.join(format!("picture-{stamp}.{ext}"));
+    // Two pictures within the same millisecond need two names.
+    let dest = (stamp..).map(|n| dir.join(format!("picture-{n}.{ext}"))).find(|d| !d.exists())?;
     std::fs::copy(src, &dest).ok()?;
     Some(dest.to_string_lossy().into_owned())
 }

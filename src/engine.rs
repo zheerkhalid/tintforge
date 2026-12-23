@@ -79,9 +79,19 @@ pub fn current(sys: &dyn System, s: &Setting) -> Current {
                 // the scheme name is what counts.
                 let name = get(&Target::hkcu(crate::catalog::CURSORS, ""));
                 match name.as_ref().and_then(|n| n.as_str()) {
-                    Some(n) if !n.is_empty() => choices.iter().find(|c| c.key.eq_ignore_ascii_case(n)).map(|c| c.key.clone()),
+                    // Another name for the same pointers (Windows itself says
+                    // "Windows Aero" for its default): compare the files.
+                    Some(n) if !n.is_empty() => choices
+                        .iter()
+                        .find(|c| c.key.eq_ignore_ascii_case(n))
+                        .or_else(|| choices.iter().find(|c| crate::catalog::same_pointers(c, &get)))
+                        .map(|c| c.key.clone()),
                     _ => Some("Windows Default".to_string()).filter(|k| choices.iter().any(|c| &c.key == k)),
                 }
+            } else if s.id == "mouse.trails" {
+                // 0 and 1 are off; any other number is the length of the trail.
+                let n = get(&Target::api(Api::MouseTrails)).and_then(|v| v.as_u32()).unwrap_or(0);
+                Some(if n > 1 { "on" } else { "off" }.to_string())
             } else {
                 choices.iter().find(|c| c.writes.iter().all(|w| w.matches(&get(&w.target)))).map(|c| c.key.clone())
             }
@@ -97,7 +107,15 @@ pub fn current(sys: &dyn System, s: &Setting) -> Current {
     };
     let label = match &key {
         Some(k) => label_for(s, k),
-        None => "Set another way".to_string(),
+        None => {
+            let n = raw.first().and_then(|(_, v)| v.as_ref()).and_then(|v| v.as_u32());
+            match (s.id, n) {
+                ("mouse.speed", Some(n)) => format!("Custom ({n} of 20)"),
+                ("mouse.wheel", Some(0)) => "Off (0 lines)".to_string(),
+                ("mouse.wheel", Some(n)) => format!("Custom ({n} lines)"),
+                _ => "Set another way".to_string(),
+            }
+        }
     };
     Current { key, label, raw, error }
 }
@@ -217,6 +235,10 @@ pub struct Outcome {
     pub change: Change,
     /// `None` when it worked.
     pub error: Option<String>,
+    /// Windows kept another value than the one written (`change.after` is
+    /// what it kept): something did change, so it belongs in the history.
+    #[serde(default)]
+    pub altered: bool,
 }
 
 /// Makes the changes one by one. The previous value is read again just
@@ -229,21 +251,27 @@ pub fn execute(sys: &mut dyn System, changes: &[Change]) -> Vec<Outcome> {
             let mut change = c.clone();
             match sys.get(&c.target) {
                 Ok(now) => change.before = now,
-                Err(e) => return Outcome { change, error: Some(e) },
+                Err(e) => return Outcome { change, error: Some(e), altered: false },
             }
             if snap_same(&change.before, &change.after) {
-                return Outcome { change, error: None };
+                return Outcome { change, error: None, altered: false };
             }
             change.before = sys.preserve(&c.target, &change.before);
             if let Err(e) = sys.set(&c.target, &c.after) {
-                return Outcome { change, error: Some(e) };
+                return Outcome { change, error: Some(e), altered: false };
             }
+            let mut altered = false;
             let error = match sys.get(&c.target) {
                 Ok(v) if snap_same(&v, &c.after) || verify_lenient(&c.target) => None,
-                Ok(v) => Some(format!("Windows did not keep the new value (it reads back as {})", show_snap(&v))),
+                Ok(v) => {
+                    let text = format!("Windows did not keep the new value (it reads back as {})", show_snap(&v));
+                    altered = !snap_same(&v, &change.before);
+                    change.after = v;
+                    Some(text)
+                }
                 Err(e) => Some(e),
             };
-            Outcome { change, error }
+            Outcome { change, error, altered }
         })
         .collect()
 }

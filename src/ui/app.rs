@@ -92,6 +92,9 @@ pub struct App {
     pending_view: Option<String>,
 }
 
+/// Staged choices on their way to the window started as administrator.
+const CARRIED: &str = "staged.json";
+
 impl App {
     pub fn new(cc: &eframe::CreationContext, options: Options) -> Result<App, String> {
         if options.screenshot.is_none() {
@@ -106,13 +109,10 @@ impl App {
             let build = options.build.unwrap_or_else(crate::winapi::windows_build);
             (Box::new(crate::registry::RegistrySystem::sandbox(root, build)?), Journal::default(), Prefs::default())
         } else {
-            let journal = match Journal::load(&crate::paths::data_dir()) {
-                Ok(j) => j,
-                Err(e) => {
-                    toasts.push(Toast { text: format!("{e}. History starts empty; the old file was left in place."), error: true, until: f64::MAX });
-                    Journal::default()
-                }
-            };
+            let (journal, note) = Journal::open(&crate::paths::data_dir());
+            if let Some(text) = note {
+                toasts.push(Toast { text, error: true, until: f64::MAX });
+            }
             (Box::new(crate::registry::RegistrySystem::live()), journal, Prefs::load(&crate::paths::settings_file()))
         };
         let live = !options.demo && options.sandbox_root.is_none();
@@ -120,6 +120,9 @@ impl App {
         app.hwnd = window_handle(cc);
         app.insider = live && crate::winapi::is_insider();
         app.toasts.extend(toasts);
+        if live {
+            app.take_carried(&crate::paths::data_dir());
+        }
         Ok(app)
     }
 
@@ -228,6 +231,12 @@ impl App {
 
     /// Stages a choice; picking the current value again un-stages it.
     pub fn stage(&mut self, id: &str, key: &str) {
+        // The detail pane shows the option that was just used.
+        if matches!(self.page, Page::Cat(_)) {
+            if let Some(s) = self.catalog.iter().find(|s| s.id == id) {
+                self.selected = Some(s.id);
+            }
+        }
         if self.current_key(id).as_deref() == Some(key) {
             self.staged.remove(id);
         } else {
@@ -284,6 +293,45 @@ impl App {
         self.toasts.push(Toast { text: text.into(), error, until: now + if error { 8.0 } else { 4.0 } });
     }
 
+    /// Another TintForge window may have added to the history since it was
+    /// read here: go on from the file, not from the older copy.
+    fn reload_journal(&mut self) {
+        if self.demo || self.sandboxed || !Journal::path(&crate::paths::data_dir()).is_file() {
+            return;
+        }
+        if let Ok(j) = Journal::load(&crate::paths::data_dir()) {
+            self.journal = j;
+        }
+    }
+
+    /// Keeps the staged choices for the window started as administrator.
+    pub fn carry_staged(&self, dir: &std::path::Path) {
+        if self.staged.is_empty() {
+            return;
+        }
+        if let Ok(text) = serde_json::to_vec(&self.staged) {
+            let _ = crate::paths::write_atomic(&dir.join(CARRIED), &text);
+        }
+    }
+
+    /// Picks up what the window before the restart had staged (once, and only
+    /// when it was just now).
+    pub fn take_carried(&mut self, dir: &std::path::Path) {
+        let path = dir.join(CARRIED);
+        let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() < 300);
+        let text = std::fs::read(&path);
+        let _ = std::fs::remove_file(&path);
+        let Some(staged) = text.ok().filter(|_| fresh).and_then(|t| serde_json::from_slice::<BTreeMap<String, String>>(&t).ok()) else { return };
+        for (id, key) in staged {
+            if self.setting(&id).is_some_and(|s| engine::writes_for(s, &key, self.build).is_ok()) {
+                self.stage(&id, &key);
+            }
+        }
+        if !self.staged.is_empty() {
+            self.page = Page::Review;
+        }
+    }
+
     pub fn save_journal(&mut self) {
         if self.demo || self.sandboxed {
             return;
@@ -323,15 +371,22 @@ impl App {
             self.toast(ctx, "Demo: nothing is changed on this PC.", false);
             return;
         }
+        self.reload_journal();
         let mut changes = Vec::new();
+        let mut problems = 0;
         for (id, plan) in &self.plans {
             match plan {
                 Ok(c) => changes.extend(c.iter().cloned()),
                 Err(e) => {
+                    problems += 1;
                     let t = self.setting(id).map(|s| s.title).unwrap_or("");
                     self.toasts.push(Toast { text: format!("{t}: {e}"), error: true, until: ctx.input(|i| i.time) + 8.0 });
                 }
             }
+        }
+        if changes.is_empty() && problems > 0 {
+            // The reasons are shown; the choices stay in Review.
+            return;
         }
         if changes.is_empty() {
             self.staged.clear();
@@ -339,18 +394,31 @@ impl App {
             self.toast(ctx, "Nothing to change: everything is already that way.", false);
             return;
         }
-        let n = self.staged.len();
+        let n = changes.iter().map(|c| c.setting.as_str()).collect::<std::collections::BTreeSet<_>>().len();
         let label = format!("Applied {n} change{}", if n == 1 { "" } else { "s" });
-        let done = crate::ops::apply(self.sys.as_mut(), &self.catalog, &mut self.journal, &changes, &label);
+        let mut done = crate::ops::apply(self.sys.as_mut(), &self.catalog, &mut self.journal, &changes, &label);
+        done.join(self.follow_schedule(&done));
         self.save_journal();
         self.after_done(ctx, &done, "applied");
         // Keep the options whose changes failed staged, so they can be retried or dropped.
         let failed: Vec<String> = done.outcomes.iter().filter(|o| o.error.is_some()).map(|o| o.change.setting.clone()).collect();
-        self.staged.retain(|id, _| failed.contains(id));
+        let unplanned: Vec<String> = self.plans.iter().filter(|(_, p)| p.is_err()).map(|(id, _)| id.clone()).collect();
+        self.staged.retain(|id, _| failed.contains(id) || unplanned.contains(id));
         self.read_current();
         if self.staged.is_empty() && self.page == Page::Review {
             self.page = self.selected.and_then(|id| self.setting(id)).map(|s| Page::Cat(s.category)).unwrap_or(Page::History);
         }
+    }
+
+    /// A schedule just switched on changes the look only at its next time:
+    /// put the look for this time of day in place now (in History as well).
+    fn follow_schedule(&mut self, done: &crate::ops::Done) -> crate::ops::Done {
+        let on = done.outcomes.iter().find(|o| o.error.is_none() && o.change.setting == "theme.schedule").and_then(|o| crate::schedule::parse(&o.change.to_key));
+        let Some((light, dark)) = on else { return Default::default() };
+        let look = if crate::schedule::light_now(light, dark, crate::winapi::local_minutes()) { "light" } else { "dark" };
+        let wanted = ["theme.apps", "theme.system"].map(|id| (id.to_string(), look.to_string()));
+        let (changes, _) = engine::plan_many(self.sys.as_ref(), &self.catalog, &wanted);
+        crate::ops::apply(self.sys.as_mut(), &self.catalog, &mut self.journal, &changes, &format!("Schedule switched on: {look} now"))
     }
 
     pub fn undo_ids(&mut self, ctx: &egui::Context, ids: &[u64], what: &str) {
@@ -358,6 +426,7 @@ impl App {
             self.toast(ctx, "Demo: nothing is changed on this PC.", false);
             return;
         }
+        self.reload_journal();
         let done = crate::ops::undo(self.sys.as_mut(), &self.catalog, &mut self.journal, ids);
         self.save_journal();
         self.after_done(ctx, &done, what);
@@ -367,7 +436,10 @@ impl App {
     fn after_done(&mut self, ctx: &egui::Context, done: &crate::ops::Done, verb: &str) {
         let errors = done.errors();
         let ok = done.ok();
-        if errors.is_empty() {
+        if errors.is_empty() && done.outcomes.is_empty() {
+            // Only an undo gets here: later changes had replaced the value.
+            self.toast(ctx, "Nothing to put back: later changes replaced these values. The entries are closed.", false);
+        } else if errors.is_empty() {
             self.toast(ctx, format!("{ok} value{} {verb}. The old values are saved in History.", if ok == 1 { "" } else { "s" }), false);
         } else {
             self.dialog = Some(Dialog::Message { title: format!("{} of {} changes did not work", errors.len(), done.outcomes.len()), text: errors.join("\n\n") });
@@ -413,6 +485,12 @@ impl App {
             let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(widgets::hint_text(ui, Icon::SEARCH.with("Search options"))).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
             if r.changed() && !self.search.is_empty() && matches!(self.page, Page::Review | Page::History | Page::Profiles | Page::Settings) {
                 self.page = Page::Cat(Category::Theme);
+            }
+            if r.changed() && self.search.trim().is_empty() {
+                // Back from the results: the page of the option in the detail pane.
+                if let (Page::Cat(_), Some(c)) = (self.page, self.selected.and_then(|id| self.setting(id)).map(|s| s.category)) {
+                    self.page = Page::Cat(c);
+                }
             }
             ui.add_space(8.0);
             let icons = [Icon::COLOR, Icon::TASKBAR, Icon::START, Icon::EXPLORER, Icon::DESKTOP, Icon::MOUSE, Icon::EFFECTS, Icon::LOCKSCREEN];
@@ -577,7 +655,7 @@ impl App {
                 let mut go = false;
                 let close = widgets::modal(ctx, "restore-all", 480.0, |ui| {
                     widgets::modal_title(ui, "Restore everything TintForge changed?");
-                    widgets::para(ui, &format!("{n} value{} go back to what they were before TintForge first changed them. Settings you changed yourself in Windows are not touched.", if n == 1 { "" } else { "s" }));
+                    widgets::para(ui, &format!("{n} value{} go back to what they were before TintForge first changed them. Options TintForge never changed are not touched. An option you changed again yourself since then goes back, too.", if n == 1 { "" } else { "s" }));
                     ui.add_space(12.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if widgets::primary_button(ui, &Icon::UNDO.with("Restore everything"), true).clicked() {
@@ -717,7 +795,8 @@ impl App {
         });
         self.dialogs(ctx);
         self.toasts(ctx);
-        if self.hover != self.hover_next && self.hover_next.is_none() && self.hover.is_some() {
+        // The preview shows the choice under the pointer one frame later.
+        if self.hover != self.hover_next {
             ctx.request_repaint();
         }
         self.handle_screenshot(ctx);
